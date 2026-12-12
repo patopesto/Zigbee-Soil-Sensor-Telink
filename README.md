@@ -26,7 +26,7 @@ The product photos are local copies, in case the shop links stop working.
 
 ## How to do it
 
-See **[INSTALLATION.md](INSTALLATION.md)**: wiring, backing up the stock firmware, building, flashing, Home Assistant setup, OTA updates and all settings. Hardware details are in [docs/HARDWARE.md](docs/HARDWARE.md).
+See **[INSTALLATION.md](INSTALLATION.md)**: wiring, backing up the stock firmware, building, flashing, Home Assistant setup, OTA updates and all settings. Hardware details are in [docs/HARDWARE.md](docs/HARDWARE.md). The original Fortify ZG-303Z target builds from the same tree with `--board zg303z`.
 
 ## License
 

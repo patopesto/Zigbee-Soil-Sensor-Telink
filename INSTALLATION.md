@@ -39,23 +39,25 @@ uv run --with pyserial python tools/swire_speed_scan.py /dev/cu.usbserial-XXXX
 Requires Python 3, Git and Docker Desktop (the Telink compiler is Linux x86-64; Docker uses `linux/amd64`, also on Apple Silicon).
 
 ```sh
-python3 tools/build.py --profile hardware/arteco-zssf21.json
+git submodule update --init
+python3 tools/build.py --board zs304z
 ```
 
-The image is `build/arteco/ZigbeeTLc/arteco-bin/ZS304Z.bin`, and the OTA file is `…/1141-f304-<version>-ZS304Z.zigbee`. Remove `build/arteco/ZigbeeTLc` before rebuilding. On Linux amd64, `--native` builds without Docker.
+The release files are in `build/zs304z/release/`: `ZS304Z.bin`, `ZS304Z.elf`, `ZS304Z.lst`, `build-info.json`, and `ota/` with the `.zigbee` image and `index.json`. The build directory is cleaned automatically on every run. On Linux amd64, `--native` builds without Docker.
 
-Other build modes:
-- `--compile-check` uses `hardware/compile-check.json` (reference pins, no flashable output) and is what CI runs.
-- `--hw-test` builds a bench test image without Zigbee (see section 7).
+Other boards and modes:
+- `python3 tools/build.py --board zg303z` builds the original Fortify ZG-303Z target.
+- `--compile-check` compiles and links only, with no flashable output; this is what CI runs for both boards.
+- `--hw-test` builds the ZS-304Z bench test image without Zigbee (see section 7).
 
-Build details: pvvx [ZigbeeTLc](https://github.com/pvvx/ZigbeeTLc) is pinned in `firmware/upstream.json`, and the files in `firmware/src/` replace their upstream versions. They contain the original Fortify changes (`firmware/fortify_zg303z.patch`, against the older pvvx revision `fortify_patch_base`) and this port's changes. When moving the pin, merge the upstream changes into these files (3-way, base = the old pin). Board target `BOARD_ARTECO_ZS304Z` (private board ID 126), manufacturer/model **Fortify / ZS-304Z-Raw**, OTA image type **0xF304**. `build.py` generates the board header from the hardware profile and checks the TLSR8251 memory limits.
+Build details: pvvx [ZigbeeTLc](https://github.com/pvvx/ZigbeeTLc) is the `vendor/ZigbeeTLc` submodule, pinned at the revision in git. `tools/build.py` copies `firmware/extra/src/` and applies `firmware/patches/series` in order. Board pins and identity live in `firmware/extra/src/board_zs304z.h` and the upstream `board_zg303z.h`, matching upstream style. The OTA file version is generated from the git commit count; the Basic `SWBuildID` carries the short commit.
 
 ## 4. Flash
 
 With the chip halted (activation as in section 2, or still halted from a previous command):
 
 ```sh
-uv run --with pyserial python backup/TLSR825xComFlasher-macos.py -p /dev/cu.usbserial-XXXX -t 0 -c 57 wf 0 build/arteco/ZigbeeTLc/arteco-bin/ZS304Z.bin
+uv run --with pyserial python backup/TLSR825xComFlasher-macos.py -p /dev/cu.usbserial-XXXX -t 0 -c 57 wf 0 build/zs304z/release/ZS304Z.bin
 ```
 
 A ~135 KB write takes 2–5 minutes. Use the `-c` value that worked when halting, or the one from the speed scan. Optionally read the same length back and `cmp` it with the image. Then replug GND to start the firmware: the LED blinks briefly while it is not paired.
@@ -83,10 +85,16 @@ zha:
           index_file: /config/zigpy_ota/index.json
 ```
 
-Put the `.zigbee` file next to an `index.json` that lists it:
+The build already writes the OTA image and its index to `build/zs304z/release/ota/`. Copy that directory to the Pi:
+
+```sh
+scp -r build/zs304z/release/ota/* pi:/config/zigpy_ota/
+```
+
+The index is generated from the built `.zigbee` file, do not edit it by hand. It contains:
 
 ```json
-{"firmwares": [{"path": "1141-f304-01473001-ZS304Z.zigbee", "file_version": 21442561, "file_size": 136786,
+{"firmwares": [{"path": "1141-f304-02000021-ZS304Z.zigbee", "file_version": 33554465, "file_size": 138610,
   "image_type": 62212, "manufacturer_id": 4417, "manufacturer_names": ["Fortify"], "model_names": ["ZS-304Z-Raw"],
   "checksum": "sha3-256:<sha3-256 of the file>"}]}
 ```
@@ -130,7 +138,7 @@ Raw values are on endpoint 2: **Soil raw ADC** (`0xF000`) and **Soil ADC referen
 
 ## 8. Bench test image and dashboard
 
-`python3 tools/build.py --profile hardware/arteco-zssf21.json --hw-test` builds a test image without Zigbee. Once per second (plus a settle sweep) it prints probe, reference, light, supply, SHTC3 and button readings on the **SWS pad at 1 Mbaud**, which the flashing adapter's RX receives. Holding the button keeps the probe supply and the LED on, for multimeter checks. Live view:
+`python3 tools/build.py --board zs304z --hw-test` builds a test image without Zigbee in `build/zs304z/hw-test/`. Once per second (plus a settle sweep) it prints probe, reference, light, supply, SHTC3 and button readings on the **SWS pad at 1 Mbaud**, which the flashing adapter's RX receives. Holding the button keeps the probe supply and the LED on, for multimeter checks. Live view:
 
 ```sh
 uv run --with pyserial python tools/hwtest_dashboard.py --port /dev/cu.usbserial-XXXX
@@ -140,5 +148,5 @@ The test image uses the SWS pin for its output, so every reflash needs the activ
 
 ## Credits
 
-- Original Fortify firmware: [sweitzja/Fortify-Soil-Sensor-ZG-303Z](https://github.com/sweitzja/Fortify-Soil-Sensor-ZG-303Z) (exact commit in `firmware/upstream.json`); its notes are kept under `docs/upstream/` as ZG-303Z references.
+- Original Fortify firmware: [sweitzja/Fortify-Soil-Sensor-ZG-303Z](https://github.com/sweitzja/Fortify-Soil-Sensor-ZG-303Z); its notes are kept under `docs/upstream/` as ZG-303Z references.
 - [pvvx/ZigbeeTLc](https://github.com/pvvx/ZigbeeTLc) and pvvx's SWire tools.

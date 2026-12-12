@@ -1,6 +1,6 @@
 # Firmware changes vs pvvx/ZigbeeTLc
 
-All changes are in the `BOARD_ZG303Z` build (see `fortify_zg303z.patch`). Summary:
+All changes are in the `BOARD_ZG303Z` build (see `firmware/patches/`). Summary:
 
 ### 0x01453001 — force a rejoin when stuck on a bad parent
 The device tended to cling to a weak coordinator link forever (a marginal link still
@@ -62,7 +62,7 @@ unit drop off marginal routers that a stock sensor holds. Added a closed-ish loo
   read-only **current** dBm sensor (doubles as a placement-quality meter).
   Defaults: Adaptive, min +3, max +10. Persisted to NV.
 
-Files: `app_main.c` (TPC module + confirm cb), `app_main.h` / `app_EpCfg.c`
+Files: `firmware/extra/src/fortify_link.c` (TPC module + confirm cb), `firmware/extra/src/fortify_link.h`
 (config attrs), `zb_appCb.c` (join/parent-loss hooks), `zcl_appCb.c` (write hook).
 
 ### Earlier changes (0x01403001)
