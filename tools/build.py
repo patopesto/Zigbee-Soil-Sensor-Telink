@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 UPSTREAM = ROOT / 'vendor/ZigbeeTLc'
@@ -15,6 +16,7 @@ BOARDS = {
     'zg303z': {
         'define': 'BOARD_ZG303Z',
         'project': 'ZG303Z',
+        'model': 'Soil-Moisture',
         'image_type': 0xF32C,
         'flash_bytes': 524288,
         'stack_end': 0x850000,
@@ -24,6 +26,7 @@ BOARDS = {
     'zs304z': {
         'define': 'BOARD_ZS304Z',
         'project': 'ZS304Z',
+        'model': 'ZS-304Z-Raw',
         'image_type': 0xF304,
         'flash_bytes': 524288,
         'stack_end': 0x848000,
@@ -143,14 +146,36 @@ def collect(board, work, info, args):
             for name in (PATCHES / 'series').read_text().split()
         },
     }
-    artifacts = src / ('build' if args.compile_check else 'arteco-bin')
+    return metadata
+
+
+def publish(board, work, metadata, args):
+    cfg = BOARDS[board]
+    src = work / 'ZigbeeTLc'
+    project = cfg['project']
+    name = 'compile-check' if args.compile_check else 'hw-test' if args.hw_test else 'release'
+    out = work / name
+    out.mkdir()
+    shutil.copy2(src / 'build' / f'{project}.elf', out)
+    shutil.copy2(src / 'build' / f'{project}.lst', out)
     if not args.compile_check:
-        metadata['sha256'] = {
-            p.name: hashlib.sha256(p.read_bytes()).hexdigest()
-            for p in artifacts.iterdir()
-            if p.is_file() and p.suffix in ('.bin', '.zigbee', '.elf', '.lst')
-        }
-    (work / 'build-info.json').write_text(json.dumps(metadata, indent=2) + '\n')
+        shutil.copy2(src / 'arteco-bin' / f'{project}.bin', out)
+    if not args.compile_check and not args.hw_test:
+        ota = out / 'ota'
+        ota.mkdir()
+        zigbee = next((src / 'arteco-bin').glob('*.zigbee'))
+        shutil.copy2(zigbee, ota)
+        run(sys.executable, str(ROOT / 'tools/ota_index.py'),
+            '--model', cfg['model'], '--copy',
+            '-o', str(ota / 'index.json'), str(ota / zigbee.name))
+    metadata['output_dir'] = str(out.relative_to(ROOT))
+    if (out / 'ota').exists():
+        metadata['ota_dir'] = str((out / 'ota').relative_to(ROOT))
+    metadata['sha256'] = {
+        str(p.relative_to(out)): hashlib.sha256(p.read_bytes()).hexdigest()
+        for p in out.rglob('*') if p.is_file()
+    }
+    (out / 'build-info.json').write_text(json.dumps(metadata, indent=2) + '\n')
     print(json.dumps(metadata, indent=2))
 
 
@@ -183,7 +208,8 @@ def main():
             '-f', str(ROOT / 'tools/Dockerfile'), str(ROOT / 'tools'))
         run('docker', 'run', '--rm', '--platform', 'linux/amd64',
             '-v', f'{ROOT}:/work', 'fortify-arteco-build', 'sh', '-c', script)
-    collect(args.board, work, info, args)
+    metadata = collect(args.board, work, info, args)
+    publish(args.board, work, metadata, args)
 
 
 if __name__ == '__main__':
