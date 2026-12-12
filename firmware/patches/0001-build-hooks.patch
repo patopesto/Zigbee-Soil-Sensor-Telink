@@ -1,0 +1,170 @@
+diff --git a/make_z/src.mk b/make_z/src.mk
+index 351a56c..0eb6320 100644
+--- a/make_z/src.mk
++++ b/make_z/src.mk
+@@ -62,4 +62,7 @@ $(OUT_PATH)$(SRC_DIR)/%.o: $(PROJECT_PATH)$(SRC_DIR)/%.c
+ 	
+ $(OUT_PATH)$(SRC_DIR)/%.o: $(PROJECT_PATH)$(SRC_DIR)/%.S
+ 	@echo 'Building file: $<'
+-	@$(TC32_PATH)tc32-elf-gcc $(GCC_FLAGS) $(ASM_FLAGS) $(INCLUDE_PATHS) -c -o"$@" "$<"
+\ No newline at end of file
++	@$(TC32_PATH)tc32-elf-gcc $(GCC_FLAGS) $(ASM_FLAGS) $(INCLUDE_PATHS) -c -o"$@" "$<"
++OBJS += $(OUT_PATH)$(SRC_DIR)/fortify_link.o
++OBJS += $(OUT_PATH)$(SRC_DIR)/zs304z_probe.o
++OBJS += $(OUT_PATH)$(SRC_DIR)/hw_test.o
+diff --git a/makefile b/makefile
+index 959967f..020b3e2 100644
+--- a/makefile
++++ b/makefile
+@@ -53,6 +53,7 @@ endif
+ TC32_PATH := $(TOOLS_PATH)/tc32/bin/
+ 
+ LNK_FLAGS := --gc-sections -nostartfiles
++EXTRA_LDFLAGS ?=
+ 
+ GCC_FLAGS := \
+ -O2 \
+@@ -196,7 +197,7 @@ OBJ_LIST := $(OBJS) $(USER_OBJS)
+ # Tool invocations
+ $(ELF_FILE): $(OBJ_LIST)
+ 	@echo 'Building Standard target: $@'
+-	@$(TC32_PATH)tc32-elf-ld $(LNK_FLAGS) $(LS_INCLUDE) -T$(LS_FLAGS) -o $(ELF_FILE) $(OBJ_LIST) $(LIBS)
++	@$(TC32_PATH)tc32-elf-ld $(LNK_FLAGS) $(EXTRA_LDFLAGS) $(LS_INCLUDE) -T$(LS_FLAGS) -o $(ELF_FILE) $(OBJ_LIST) $(LIBS)
+ 	@echo 'Finished building target: $@'
+ 	@echo ' '
+ 
+diff --git a/src/app_cfg.h b/src/app_cfg.h
+index d0e9e44..cbc0844 100644
+--- a/src/app_cfg.h
++++ b/src/app_cfg.h
+@@ -131,6 +131,8 @@
+ #include "board_ts202.h"
+ #elif BOARD == BOARD_MJWSD06MMC
+ #include "board_mjwsd06mmc.h"
++#elif BOARD == BOARD_ZS304Z
++#include "board_zs304z.h"
+ #elif BOARD == BOARD_ZG303Z
+ #include "board_zg303z.h"
+ #elif BOARD == BOARD_ZBEACON_TH01
+diff --git a/src/board_zg303z.h b/src/board_zg303z.h
+index 61ad026..df82f50 100644
+--- a/src/board_zg303z.h
++++ b/src/board_zg303z.h
+@@ -11,6 +11,12 @@
+ 
+ #define DEV_SERVICES (SERVICE_ZIGBEE | SERVICE_OTA | SERVICE_THS | SERVICE_PLM | SERVICE_LED)
+ 
++#define USE_RAW_ADC			1
++#define USE_TPC				1
++#define USE_PROBE_CAL		0
++#define USE_PROBE_SWEEP		0
++#define USE_PROBE_PWR		0
++
+ /*TLSR8258
+  GPIO_PA0 - LED
+  GPIO_PA7 - J1 pin3, SWS
+@@ -23,11 +29,11 @@
+  GPIO_PD4 - KEY
+ */
+ 
+-#define BLE_MODEL_STR		"ZG-303Z"
+-#define BLE_MAN_STR			"Sonoff"
++#define BLE_MODEL_STR		"Soil-Moisture"
++#define BLE_MAN_STR			"Fortify"
+ 
+-#define ZCL_BASIC_MFG_NAME     {6,'S','o','n','o','f','f'} // Sonoff
+-#define ZCL_BASIC_MODEL_ID	   {9,'Z','G','-','3','0','3','Z','-','z'} // ZY-ZG-303Z-z
++#define ZCL_BASIC_MFG_NAME     {7,'F','o','r','t','i','f','y'} // Fortify
++#define ZCL_BASIC_MODEL_ID	   {13,'S','o','i','l','-','M','o','i','s','t','u','r','e'} // Soil-Moisture
+ 
+ // Battery & RF Power
+ #define USE_BATTERY 	BATTERY_2AAA
+diff --git a/src/includes/zb_config.h b/src/includes/zb_config.h
+index 8dbd016..bb6556d 100644
+--- a/src/includes/zb_config.h
++++ b/src/includes/zb_config.h
+@@ -75,7 +75,7 @@
+ //Integer value representing the number of scan attempts to make before
+ //the NWK layer decides which ZigBee coordinator or router to associate with.
+ //This attribute has default value of 5 and valid values between 1 and 255.
+-#define	ZDO_NWK_SCAN_ATTEMPTS						1
++#define	ZDO_NWK_SCAN_ATTEMPTS						3	// Fortify: 3 scans per (re)join so distant repeaters are heard
+ 
+ //Integer value representing the time duration between each NWK discovery attempt described by :Config_NWK_Scan_Attempts.
+ //This attribute has a default value 0xc35 (100 milliseconds) and valid values between 1 and 65535 milliseconds.
+@@ -85,7 +85,7 @@
+ #define ZDO_NWK_INDIRECT_POLL_RATE					4 * POLL_RATE_QUARTERSECONDS //1000 ms
+ 
+ //Contents of the link retry threshold for parent link.
+-#define	ZDO_MAX_PARENT_THRESHOLD_RETRY				5
++#define	ZDO_MAX_PARENT_THRESHOLD_RETRY				3	// Fortify: declare parent lost sooner -> re-home faster
+ 
+ //Contents of the rejoin interval in seconds
+ //The number of rejoin attempts during the fast rejoin.
+diff --git a/src/version_cfg.h b/src/version_cfg.h
+index 99f849e..39c1036 100644
+--- a/src/version_cfg.h
++++ b/src/version_cfg.h
+@@ -107,9 +107,13 @@
+ #define BOARD_TH03_ZBPS				59 // Tuya TH03 Zigbee LCD, PCB TH03_ZBPS1.0, TLSR8656, LCD VKL060, GXHTV4 (SHT4x)
+ #define BOARD_ZG204ZS				60 // ZigBee only, HOBEIAN/Tuya ZG-204ZS / ZG-204ZM PIR + mmWave Radar RC2417 + LUX
+ #define BOARD_KCTW1Z				61 // Tuya KCTW1Z / Moes ZSS-KB-TH, ZigBee LCD, SHT40, CR2032
++
++/* Private range for this fork: 64..127. Do not reuse an upstream ID. */
++#define BOARD_ZS304Z					126 // Arteco ZS-304Z, PCB ZSSF21 V1.0, TLSR8251
+ //#define BOARD_MJWSD07MMC			62 // Xiaomi Bloetooth Temp & Humidity & CO2 BLE Sensor
+ //#define DEVICE_NEXT			63 // ?
+ 
++
+ /* Board define */
+ #ifndef BOARD
+ #define BOARD					BOARD_TH03_ZBPS // BOARD_LYWSD03MMC or BOARD_CGDK2 or ...
+@@ -137,23 +141,46 @@
+ 		#define CHIP_TYPE		TLSR_B91
+ #endif
+ 
++#ifndef APP_RELEASE
+ #if USE_BLE
+ #define APP_RELEASE				0x00	//BCD app release "0.0"
+-#define APP_BUILD				0x18	//BCD app build "0.4"
+ #else
+ #define APP_RELEASE				0x01	//BCD app release "0.1"
+-#define APP_BUILD				0x40	//BCD app build "3.9"
+ #endif
++#endif
++#ifndef APP_BUILD
++#if USE_BLE
++#define APP_BUILD				0x18	//BCD app build "0.4"
++#else
++#define APP_BUILD				0x52	//BCD app build "5.2"
++#endif
++#endif
++#ifndef STACK_RELEASE
+ #define STACK_RELEASE			0x30	//BCD stack release 3.0
++#endif
++#ifndef STACK_BUILD
+ #define STACK_BUILD				0x01	//BCD stack build 01
++#endif
+ 
+ /*********************************************************************************************
+  * During OTA upgrade, the upgraded device will check the rules of the following three fields.
+  * Refer to ZCL OTA specification for details.
+  */
+ #define MANUFACTURER_CODE_TELINK           	0x1141	// Telink ID
++
++#ifndef IMAGE_TYPE
++#if (BOARD == BOARD_ZG303Z)
++#define	IMAGE_TYPE							0xF32C	// Fortify private OTA image type
++#elif (BOARD == BOARD_ZS304Z)
++#define	IMAGE_TYPE							0xF304	// ZS-304Z private OTA image type
++#else
+ #define	IMAGE_TYPE							((CHIP_TYPE << 8) | BOARD)
++#endif
++#endif
++
++#ifndef FILE_VERSION
+ #define	FILE_VERSION					  	((APP_RELEASE << 24) | (APP_BUILD << 16) | (STACK_RELEASE << 8) | STACK_BUILD)
++#endif
+ 
+ /* Pre-compiled link configuration. */
+ #define IS_BOOT_LOADER_IMAGE				0

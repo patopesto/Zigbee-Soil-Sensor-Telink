@@ -1,0 +1,3 @@
+[submodule "vendor/ZigbeeTLc"]
+	path = vendor/ZigbeeTLc
+	url = https://github.com/pvvx/ZigbeeTLc.git

@@ -1,0 +1,499 @@
+diff --git a/src/app_EpCfg.c b/src/app_EpCfg.c
+index 3e70946..8d6d49b 100644
+--- a/src/app_EpCfg.c
++++ b/src/app_EpCfg.c
+@@ -9,6 +9,8 @@
+ #include "zcl_dehumidification_control.h"
+ #endif
+ #include "app_main.h"
++#include "fortify_link.h"
++#include "zs304z_probe.h"
+ #include "lcd.h"
+ #if USE_BLE
+ #include "zigbee_ble_switch.h"
+@@ -416,6 +418,10 @@ zcl_MoistureAttr_t g_zcl_MoistureAttrs =
+ 	.minValue 		= 0,
+ 	.maxValue		= 9999,
+ 	.tolerance		= 0,
++#if USE_RAW_ADC
++	.raw_adc		= 0,
++	.adc_diode		= 0,
++#endif
+ };
+ 
+ const zclAttrInfo_t relative_humdity_attrTbl2[] =
+@@ -425,6 +431,21 @@ const zclAttrInfo_t relative_humdity_attrTbl2[] =
+ 	{ ZCL_RELATIVE_HUMIDITY_ATTRID_MAXMEASUREDVALUE,    ZCL_DATA_TYPE_UINT16,    ACCESS_CONTROL_READ, (u8*)&g_zcl_MoistureAttrs.maxValue },
+ 	{ ZCL_RELATIVE_HUMIDITY_ATTRID_TOLERANCE,      		ZCL_DATA_TYPE_UINT16,    ACCESS_CONTROL_READ | ACCESS_CONTROL_REPORTABLE, (u8*)&g_zcl_MoistureAttrs.tolerance },
+ 
++#if USE_RAW_ADC
++	{ 0xF000,	ZCL_DATA_TYPE_UINT16,	ACCESS_CONTROL_READ | ACCESS_CONTROL_REPORTABLE, (u8*)&g_zcl_MoistureAttrs.raw_adc },
++	{ 0xF001,	ZCL_DATA_TYPE_UINT16,	ACCESS_CONTROL_READ | ACCESS_CONTROL_REPORTABLE, (u8*)&g_zcl_MoistureAttrs.adc_diode },
++#endif
++#if USE_PROBE_CAL
++	/* Probe sweep results: raw ADC (x4) at 1, 5, 20, 50, 100, 300, 1000 ms settle */
++	{ PROBE_SWEEP_RESULT_ATTRID + 0, ZCL_DATA_TYPE_UINT16, ACCESS_CONTROL_READ | ACCESS_CONTROL_REPORTABLE, (u8*)&g_probe_sweep[0] },
++	{ PROBE_SWEEP_RESULT_ATTRID + 1, ZCL_DATA_TYPE_UINT16, ACCESS_CONTROL_READ | ACCESS_CONTROL_REPORTABLE, (u8*)&g_probe_sweep[1] },
++	{ PROBE_SWEEP_RESULT_ATTRID + 2, ZCL_DATA_TYPE_UINT16, ACCESS_CONTROL_READ | ACCESS_CONTROL_REPORTABLE, (u8*)&g_probe_sweep[2] },
++	{ PROBE_SWEEP_RESULT_ATTRID + 3, ZCL_DATA_TYPE_UINT16, ACCESS_CONTROL_READ | ACCESS_CONTROL_REPORTABLE, (u8*)&g_probe_sweep[3] },
++	{ PROBE_SWEEP_RESULT_ATTRID + 4, ZCL_DATA_TYPE_UINT16, ACCESS_CONTROL_READ | ACCESS_CONTROL_REPORTABLE, (u8*)&g_probe_sweep[4] },
++	{ PROBE_SWEEP_RESULT_ATTRID + 5, ZCL_DATA_TYPE_UINT16, ACCESS_CONTROL_READ | ACCESS_CONTROL_REPORTABLE, (u8*)&g_probe_sweep[5] },
++	{ PROBE_SWEEP_RESULT_ATTRID + 6, ZCL_DATA_TYPE_UINT16, ACCESS_CONTROL_READ | ACCESS_CONTROL_REPORTABLE, (u8*)&g_probe_sweep[6] },
++#endif
++
+ 	{ ZCL_ATTRID_GLOBAL_CLUSTER_REVISION, 	ZCL_DATA_TYPE_UINT16,  	ACCESS_CONTROL_READ,  						(u8*)&zcl_attr_global_clusterRevision},
+ };
+ #endif
+@@ -439,6 +460,25 @@ const zcl_thermostatUICfgAttr_t g_zcl_thermostatUICfgDefault = {
+ 		.temp_offset = 0,
+ 		.humi_offset = 0,
+ 		.measureInterval = READ_SENSOR_TIMER_SEC,
++		.txpwr_mode      = 1,   // adaptive
++		.txpwr_min_dbm   = 3,   // start low
++		.txpwr_max_dbm   = 10,  // climb up to ~chip max
++		.txpwr_fixed_dbm = 10,  // used only if switched to fixed mode
++#ifdef PROBE_INTERVAL_DEF_S
++		.probe_interval_s = PROBE_INTERVAL_DEF_S,
++		.probe_settle_ms  = PROBE_SETTLE_DEF_MS,
++		.probe_report_change = PROBE_REPORT_CHANGE_DEF,
++		.probe_samples    = PROBE_SAMPLES_DEF,
++		.probe_heartbeat_n = PROBE_HEARTBEAT_N_DEF,
++		.probe_pwm_khz    = PROBE_PWM_KHZ_DEF,
++		.probe_pwm_duty   = PROBE_PWM_DUTY_DEF,
++		.probe_cal_dry    = 0,	// not calibrated
++		.probe_cal_wet    = 0,
++		.probe_cal_dry_mv = 0,
++		.probe_cal_wet_mv = 0,
++		.probe_comp_slope_dry = PROBE_COMP_SLOPE_DRY_DEF,
++		.probe_comp_slope_wet = PROBE_COMP_SLOPE_WET_DEF,
++#endif
+ #if	USE_DISPLAY
+ 		.TemperatureDisplayMode = 0,
+ #if SHOW_SMILEY
+@@ -473,6 +513,39 @@ const zclAttrInfo_t thermostat_ui_cfg_attrTbl[] =
+ #endif
+ 	{ ZCL_THERMOSTAT_UI_CFG_ATTRID_MEASURE_INTERVAL,   ZCL_DATA_TYPE_UINT8,    ACCESS_CONTROL_READ | ACCESS_CONTROL_WRITE, (u8*)&g_zcl_thermostatUICfgAttrs.measureInterval },
+ 
++#if USE_TPC
++	/* Adaptive TX power control (manufacturer-specific) */
++	{ 0x0120, ZCL_DATA_TYPE_UINT8, ACCESS_CONTROL_READ | ACCESS_CONTROL_WRITE,      (u8*)&g_zcl_thermostatUICfgAttrs.txpwr_mode },
++	{ 0x0121, ZCL_DATA_TYPE_UINT8, ACCESS_CONTROL_READ | ACCESS_CONTROL_WRITE,      (u8*)&g_zcl_thermostatUICfgAttrs.txpwr_min_dbm },
++	{ 0x0122, ZCL_DATA_TYPE_UINT8, ACCESS_CONTROL_READ | ACCESS_CONTROL_WRITE,      (u8*)&g_zcl_thermostatUICfgAttrs.txpwr_max_dbm },
++	{ 0x0123, ZCL_DATA_TYPE_UINT8, ACCESS_CONTROL_READ | ACCESS_CONTROL_WRITE,      (u8*)&g_zcl_thermostatUICfgAttrs.txpwr_fixed_dbm },
++	{ 0x0124, ZCL_DATA_TYPE_INT8,  ACCESS_CONTROL_READ | ACCESS_CONTROL_REPORTABLE, (u8*)&g_txpwr_cur_dbm },
++	/* TX power search diagnostics (fortify_link.c g_tpc_trace) */
++	{ 0x0139, ZCL_DATA_TYPE_UINT32, ACCESS_CONTROL_READ, (u8*)&g_tpc_trace },
++	/* Re-home: write 1 -> rejoin through the best parent in range; reported back as 0 */
++	{ REHOME_ATTRID, ZCL_DATA_TYPE_UINT8, ACCESS_CONTROL_READ | ACCESS_CONTROL_WRITE | ACCESS_CONTROL_REPORTABLE, (u8*)&g_rehome_cmd },
++#endif
++#if USE_PROBE_CAL
++	/* Debug mode on/off: 500 ms raw-probe reports for 10 min (RAM only, not saved) */
++	{ DEBUG_MODE_ATTRID, ZCL_DATA_TYPE_BOOLEAN, ACCESS_CONTROL_READ | ACCESS_CONTROL_WRITE | ACCESS_CONTROL_REPORTABLE, (u8*)&g_debug_on },
++	{ PROBE_INTERVAL_ATTRID, ZCL_DATA_TYPE_UINT16, ACCESS_CONTROL_READ | ACCESS_CONTROL_WRITE, (u8*)&g_zcl_thermostatUICfgAttrs.probe_interval_s },
++	{ PROBE_SETTLE_ATTRID,   ZCL_DATA_TYPE_UINT16, ACCESS_CONTROL_READ | ACCESS_CONTROL_WRITE, (u8*)&g_zcl_thermostatUICfgAttrs.probe_settle_ms },
++	{ PROBE_REPORT_CHANGE_ATTRID, ZCL_DATA_TYPE_UINT16, ACCESS_CONTROL_READ | ACCESS_CONTROL_WRITE, (u8*)&g_zcl_thermostatUICfgAttrs.probe_report_change },
++	{ PROBE_SAMPLES_ATTRID,  ZCL_DATA_TYPE_UINT8,  ACCESS_CONTROL_READ | ACCESS_CONTROL_WRITE, (u8*)&g_zcl_thermostatUICfgAttrs.probe_samples },
++	{ PROBE_HEARTBEAT_ATTRID, ZCL_DATA_TYPE_UINT8, ACCESS_CONTROL_READ | ACCESS_CONTROL_WRITE, (u8*)&g_zcl_thermostatUICfgAttrs.probe_heartbeat_n },
++	{ PROBE_PWM_KHZ_ATTRID,  ZCL_DATA_TYPE_UINT16, ACCESS_CONTROL_READ | ACCESS_CONTROL_WRITE, (u8*)&g_zcl_thermostatUICfgAttrs.probe_pwm_khz },
++	{ PROBE_PWM_DUTY_ATTRID, ZCL_DATA_TYPE_UINT8,  ACCESS_CONTROL_READ | ACCESS_CONTROL_WRITE, (u8*)&g_zcl_thermostatUICfgAttrs.probe_pwm_duty },
++	{ PROBE_CAL_DRY_ATTRID,  ZCL_DATA_TYPE_UINT16, ACCESS_CONTROL_READ | ACCESS_CONTROL_WRITE | ACCESS_CONTROL_REPORTABLE, (u8*)&g_zcl_thermostatUICfgAttrs.probe_cal_dry },
++	{ PROBE_CAL_WET_ATTRID,  ZCL_DATA_TYPE_UINT16, ACCESS_CONTROL_READ | ACCESS_CONTROL_WRITE | ACCESS_CONTROL_REPORTABLE, (u8*)&g_zcl_thermostatUICfgAttrs.probe_cal_wet },
++	{ PROBE_CAL_CAPTURE_ATTRID, ZCL_DATA_TYPE_UINT8, ACCESS_CONTROL_READ | ACCESS_CONTROL_WRITE | ACCESS_CONTROL_REPORTABLE, (u8*)&g_probe_cal_capture },
++	{ PROBE_SWEEP_ATTRID,    ZCL_DATA_TYPE_UINT8,  ACCESS_CONTROL_READ | ACCESS_CONTROL_WRITE | ACCESS_CONTROL_REPORTABLE, (u8*)&g_probe_sweep_cmd },
++	{ PROBE_RESET_ATTRID,    ZCL_DATA_TYPE_UINT8,  ACCESS_CONTROL_READ | ACCESS_CONTROL_WRITE | ACCESS_CONTROL_REPORTABLE, (u8*)&g_probe_reset_cmd },
++	{ PROBE_CAL_DRY_MV_ATTRID, ZCL_DATA_TYPE_UINT16, ACCESS_CONTROL_READ | ACCESS_CONTROL_WRITE | ACCESS_CONTROL_REPORTABLE, (u8*)&g_zcl_thermostatUICfgAttrs.probe_cal_dry_mv },
++	{ PROBE_CAL_WET_MV_ATTRID, ZCL_DATA_TYPE_UINT16, ACCESS_CONTROL_READ | ACCESS_CONTROL_WRITE | ACCESS_CONTROL_REPORTABLE, (u8*)&g_zcl_thermostatUICfgAttrs.probe_cal_wet_mv },
++	{ PROBE_COMP_SLOPE_DRY_ATTRID, ZCL_DATA_TYPE_UINT16, ACCESS_CONTROL_READ | ACCESS_CONTROL_WRITE, (u8*)&g_zcl_thermostatUICfgAttrs.probe_comp_slope_dry },
++	{ PROBE_COMP_SLOPE_WET_ATTRID, ZCL_DATA_TYPE_UINT16, ACCESS_CONTROL_READ | ACCESS_CONTROL_WRITE, (u8*)&g_zcl_thermostatUICfgAttrs.probe_comp_slope_wet },
++#endif
++
+ #if USE_TRIGGER
+ 	{ ZCL_THERMOSTAT_UI_CFG_ATTRID_TRIGGER_TRH_T,   ZCL_DATA_TYPE_INT16,    ACCESS_CONTROL_READ | ACCESS_CONTROL_WRITE, (u8*)&trg.temp_threshold },
+ 	{ ZCL_THERMOSTAT_UI_CFG_ATTRID_TRIGGER_HST_T,   ZCL_DATA_TYPE_INT16,    ACCESS_CONTROL_READ | ACCESS_CONTROL_WRITE, (u8*)&trg.temp_hysteresis },
+diff --git a/src/app_main.c b/src/app_main.c
+index 12305c8..fed5e13 100644
+--- a/src/app_main.c
++++ b/src/app_main.c
+@@ -26,7 +26,9 @@
+ #include "lcd.h"
+ #include "reporting.h"
+ #include "ext_ota.h"
+-//#include "zcl_thermostat_ui_cfg.h"
++#include "fortify_link.h"
++#include "zs304z_probe.h"
++#include "zcl_thermostat_ui_cfg.h"
+ #if USE_BLE
+ #include "ble_cfg.h"
+ #include "zigbee_ble_switch.h"
+@@ -66,6 +68,7 @@
+ /**********************************************************************
+  * GLOBAL VARIABLES
+  */
++
+ app_ctx_t g_sensorAppCtx;
+ 
+ #if ZCL_OTA_SUPPORT
+@@ -89,7 +92,7 @@ const zdo_appIndCb_t appCbLst = {
+ 	sensorDevice_leaveCnfHandler,//leave cnf cb
+ 	NULL,//nwk update ind cb
+ 	NULL,//permit join ind cb
+-	NULL,//nlme sync cnf cb
++	(zdo_nlmeSyncCnfCb_t)sensorDevice_nlmeSyncCnf,//nlme sync cnf cb: data poll results -> link monitoring
+ 	NULL,//tc join ind cb
+ 	NULL,//tc detects that the frame counter is near limit
+ #if !USE_BLE
+@@ -129,6 +132,18 @@ bdb_commissionSetting_t g_bdbCommissionSetting = {
+  */
+ 
+ void populate_date_code(void) {
++#ifdef BUILD_SW_ID
++	u8 n = sizeof(BUILD_SW_ID) - 1;
++	if (n > ZCL_BASIC_MAX_LENGTH - 1)
++		n = ZCL_BASIC_MAX_LENGTH - 1;
++	g_zcl_basicAttrs.swBuildId[0] = n;
++	memcpy(&g_zcl_basicAttrs.swBuildId[1], BUILD_SW_ID, n);
++#endif
++#ifdef BUILD_DATE_CODE
++	for (u8 i = 0; i < 8; i++)
++		g_zcl_basicAttrs.dateCode[1 + i] = BUILD_DATE_CODE[i];
++	return;
++#else
+ 	u8 month;
+ 	if (__DATE__[0] == 'J' && __DATE__[1] == 'a' && __DATE__[2] == 'n') month = 1;
+ 	else if (__DATE__[0] == 'F') month = 2;
+@@ -151,6 +166,7 @@ void populate_date_code(void) {
+ 	g_zcl_basicAttrs.dateCode[6] = '0' + month % 10;
+ 	g_zcl_basicAttrs.dateCode[7] = __DATE__[4] >= '0' ? (__DATE__[4]) : '0';
+ 	g_zcl_basicAttrs.dateCode[8] = __DATE__[5];
++#endif
+ }
+ 
+ 
+@@ -569,7 +585,7 @@ void user_app_init(void)
+ 	zcl_init(sensorDevice_zclProcessIncomingMsg);
+ 
+ 	/* Register endPoint */
+-	af_endpointRegister(SENSOR_DEVICE_ENDPOINT, (af_simple_descriptor_t *)&sensorDevice_simpleDesc, zcl_rx_handler, afTestOnOffCb);
++	af_endpointRegister(SENSOR_DEVICE_ENDPOINT, (af_simple_descriptor_t *)&sensorDevice_simpleDesc, zcl_rx_handler, sensorDevice_dataCnfCb);
+ #if (DEV_SERVICES & SERVICE_PLM)
+ 	af_endpointRegister(SENSOR_DEVICE_ENDPOINT2, (af_simple_descriptor_t *)&sensorDevice_simpleDesc2, zcl_rx_handler, NULL);
+ #endif
+@@ -686,6 +702,7 @@ void user_app_init(void)
+ 		(u8 *)&reportableChange
+ 	);
+ #endif
++	fortify_default_reporting();
+ #ifdef ZCL_RELATIVE_HUMIDITY_MEASUREMENT
+     reportableChange = 50;
+ 	bdb_defaultReportingCfg(
+@@ -735,6 +752,9 @@ void user_app_init(void)
+ 	switch_to_zb_context();
+ 	drv_restore_irq(r);
+ #endif
++#if USE_PROBE_CAL
++	probe_apply_reporting(); // entries restored from NV keep their old settings otherwise
++#endif
+ }
+ 
+ /*********************************************************************
+@@ -746,8 +766,15 @@ void user_app_init(void)
+  *
+  * @return  None
+  */
++#if defined(ZS304Z_HW_TEST)
++void hw_test_run(void);
++#endif
++
+ void user_init(bool isRetention)
+ {
++#if defined(ZS304Z_HW_TEST)
++	hw_test_run(); // bench test, never returns
++#endif
+ 
+ #if ZBHCI_EN
+ 	zbhciInit();
+diff --git a/src/app_main.h b/src/app_main.h
+index c8e8bce..3a8ede9 100644
+--- a/src/app_main.h
++++ b/src/app_main.h
+@@ -3,6 +3,22 @@
+ 
+ #include "zcl_include.h"
+ 
++#ifndef USE_RAW_ADC
++#define USE_RAW_ADC 0
++#endif
++#ifndef USE_TPC
++#define USE_TPC 0
++#endif
++#ifndef USE_PROBE_CAL
++#define USE_PROBE_CAL 0
++#endif
++#ifndef USE_PROBE_SWEEP
++#define USE_PROBE_SWEEP 0
++#endif
++#ifndef USE_PROBE_PWR
++#define USE_PROBE_PWR 0
++#endif
++
+ /**********************************************************************
+  * CONSTANT
+  */
+@@ -121,6 +137,10 @@ typedef struct {
+ 	u16 minValue;
+ 	u16 maxValue;
+ 	u16 tolerance;
++#if USE_RAW_ADC
++	u16 raw_adc;    // raw soil-moisture ADC (x4), pre-curve
++	u16 adc_diode;  // diode/Vbat reference ADC (x4)
++#endif
+ }zcl_MoistureAttr_t;
+ 
+ /**
+@@ -139,6 +159,27 @@ typedef struct {
+ 	u8 display_off;
+ #endif
+ 	u8 measureInterval;
++#if USE_TPC
++	u8 txpwr_mode;       // 0 = fixed, 1 = adaptive
++	u8 txpwr_min_dbm;
++	u8 txpwr_max_dbm;
++	u8 txpwr_fixed_dbm;
++#endif
++#if USE_PROBE_CAL
++	u16 probe_interval_s;
++	u16 probe_settle_ms;
++	u16 probe_report_change;
++	u8  probe_samples;
++	u8  probe_heartbeat_n;
++	u16 probe_pwm_khz;
++	u8  probe_pwm_duty;
++	u16 probe_cal_dry;
++	u16 probe_cal_wet;
++	u16 probe_cal_dry_mv;
++	u16 probe_cal_wet_mv;
++	u16 probe_comp_slope_dry;
++	u16 probe_comp_slope_wet;
++#endif
+ }zcl_thermostatUICfgAttr_t;
+ 
+ #ifdef ZCL_DIHUMIDIFICATION_CONTROL
+diff --git a/src/boot_z.link b/src/boot_z.link
+index 7ef6c21..c9eeaed 100644
+--- a/src/boot_z.link
++++ b/src/boot_z.link
+@@ -130,8 +130,8 @@ SECTIONS
+     PROVIDE(_ictag_start_ = 0x840000 + _ramcode_size_align_256_);
+     PROVIDE(_ictag_end_ = 0x840000 + _ramcode_size_align_256_ + 0x100);
+ 
+-     /* stack end: 0x850000, user can modify it, nut must ensure _stack_end_ < 0x850000 */
+-    PROVIDE(_stack_end_ = 0x850000);
++     /* stack end: 0x850000 by default; pass --defsym=STACK_END=... for a smaller SRAM part */
++    PROVIDE(_stack_end_ = DEFINED(STACK_END) ? STACK_END : 0x850000);
+     PROVIDE(_ram_end_ = (((_end_custom_bss_ + SIZEOF(.sdk_version) + 0x800) + 255) / 256 ) * 256);
+     ASSERT((_ram_end_ < _stack_end_), "STACK OVERFOLWN!!!!!")
+ }
+\ No newline at end of file
+diff --git a/src/patch_z_sdk/cstartup_8258.S b/src/patch_z_sdk/cstartup_8258.S
+index f2b6239..5d85801 100644
+--- a/src/patch_z_sdk/cstartup_8258.S
++++ b/src/patch_z_sdk/cstartup_8258.S
+@@ -433,7 +433,7 @@ DAT0:
+ 	.word	0x12			    		@0		IRQ
+ 	.word	0x13			    		@4		SVC
+ 	.word	(irq_stk + IRQ_STK_SIZE)	@8
+-	.word	(0x850000)		    		@12  	(_stack_end_) stack end
++	.word	(_stack_end_)		    	@12  	(_stack_end_) stack end
+ 	.word	(_start_bss_)               @16
+ 	.word	(_end_bss_)                 @20
+ 	.word	(0x80060c)                  @24
+@@ -466,7 +466,7 @@ DATA_I:
+ FLL_D:
+ 	.word	0xffffffff                	@0
+ 	.word	(_end_custom_bss_)  		@4
+-	.word	(0x850000)                  @8  (_stack_end_)
++	.word	(_stack_end_)                  @8  (_stack_end_)
+ 	.word   _ramcode_size_div_256_      @12
+ MULTI_ADDRESS_DATA:
+ 	.word	(0x0080063e)				@0
+diff --git a/src/zb_appCb.c b/src/zb_appCb.c
+index 4d7db2b..c86dec2 100644
+--- a/src/zb_appCb.c
++++ b/src/zb_appCb.c
+@@ -19,6 +19,7 @@
+ #include "app_ui.h"
+ #include "lcd.h"
+ #include "reporting.h"
++#include "fortify_link.h"
+ 
+ #ifdef ZCL_OTA
+ extern ota_ctx_t g_otaCtx;
+@@ -121,16 +122,21 @@ inline void sensorDevice_rejoin_faillure_timer_set(void) {
+ 	g_sensorAppCtx.timerSteerEvt = TL_ZB_TIMER_SCHEDULE(sensorDevice_bdbNetworkSteerStart, NULL, period);
+ }
+ 
+-/* Rejoin period, ms. The full channel mask is scanned on every 4th attempt. */
++/* Rejoin period, ms. The full channel mask is scanned on every 4th attempt.
++ * Fortify: capped at 5 min (upstream: up to 30 min). A coordinator restart
++ * otherwise kept the sensor offline for an hour or more; 0x47 retried every 2 min. */
+ static const u32 rejoinBackoffTbl[] = {
+-	30*1000, 60*1000, 2*60*1000, 5*60*1000, 10*60*1000, 20*60*1000, 30*60*1000
++	30*1000, 60*1000, 2*60*1000, 5*60*1000
+ };
+ #define REJOIN_BACKOFF_STEPS	(sizeof(rejoinBackoffTbl)/sizeof(rejoinBackoffTbl[0]))
+ 
+ static u8 rj_step;
+ static u8 rj_chan; // network channel, 0 - unknown
+ #if !USE_BLE
+-static bool rj_secMode = REJOIN_SECURITY;
++/* Fortify: secured rejoins, plus a TC (insecure) rejoin on the full-mask attempt
++ * and once after BAD_KEY_SEQUENCE_NUMBER. Upstream alternated on every attempt;
++ * ZHA/EmberZNet deny TC rejoins outside permit-join, so every second attempt was lost. */
++static bool rj_tcRejoin;	// next attempt: TC rejoin, even while joined (missed key switch)
+ #endif
+ 
+ static void app_saveNwkChannel(void) {
+@@ -148,14 +154,22 @@ static u32 app_rejoinChannelMask(void) {
+ static s32 sensorDevice_rejoinBackoff(void *arg){
+ 
+     if (zb_isDeviceFactoryNew()) {
+-    	g_sensorAppCtx.timerRejoinBackoffEvt = NULL;
++	g_sensorAppCtx.timerRejoinBackoffEvt = NULL;
+         return -1;
+     }
+ 
+ #if !USE_BLE
+-    sws_printf("rejoinBackoff(%d,%d)\n", rj_secMode, rj_step);
+-    zb_rejoinSecModeSet(rj_secMode);
+-    rj_secMode = !rj_secMode;
++    /* Fortify: the link is up again (a rejoin succeeded, or the parent answers our
++     * polls): stop. 0x48 kept this timer running while joined and rejoined every
++     * few minutes; the denied TC rejoins knocked the sensor off the network. */
++    if (zb_isDeviceJoinedNwk() && !g_sensorAppCtx.linkDown && !rj_tcRejoin) {
++	g_sensorAppCtx.timerRejoinBackoffEvt = NULL;
++	return -1;
++    }
++    bool secure = !rj_tcRejoin && (rj_step & 3) != 3;
++    rj_tcRejoin = 0;
++    sws_printf("rejoinBackoff(%d,%d)\n", secure, rj_step);
++    zb_rejoinSecModeSet(secure ? REJOIN_SECURITY : REJOIN_INSECURITY);
+ #else
+     sws_printf("rejoinBackoff()\n");
+ #endif
+@@ -217,6 +231,7 @@ void zb_bdbInitCb(u8 status, u8 joinedNetwork){
+ 			app_saveNwkChannel();
+ 
+ 			set_PollRate(); // zb_setPollRate(DEFAULT_POLL_RATE);
++			tpc_apply();
+ 
+ #ifdef ZCL_OTA
+ 			sensorDevice_otaQueryStart();
+@@ -379,6 +394,7 @@ void zb_bdbCommissioningCb(u8 status, void *arg){
+ 			if(g_sensorAppCtx.timerRejoinBackoffEvt) {
+ 				TL_ZB_TIMER_CANCEL(&g_sensorAppCtx.timerRejoinBackoffEvt);
+ 			}
++			app_report_config_later();	// HA's config entities match the device after every (re)join
+ 
+ 			g_sensorAppCtx.rejoin_cnt = REJOIN_FAILURE_COUNT;
+ 			g_sensorAppCtx.linkDown = 0;
+@@ -392,6 +408,13 @@ void zb_bdbCommissioningCb(u8 status, void *arg){
+ #else
+ 			set_PollRate();
+ #endif
++			tpc_apply();
++			/* Fortify: explicitly (re)assert the End Device Timeout to our parent,
++			 * advertising BOTH keepalive methods (MAC data poll + end-dev-timeout-req),
++			 * so a router (esp. Third Reality) keeps us as a child instead of aging us
++			 * out. Symptom without this: the device only ever holds the coordinator. */
++			nwkEndDevTimeoutReqSend(NWK_ENDDEV_TIMEOUT_DEFAULT,
++				MAC_DATA_POLL_KEEPALIVE_BIT | END_DEV_TIMEOUT_REQ_KEEPALIVE_BIT);
+ 
+ #ifdef ZCL_POLL_CTRL
+ 		    sensorDevice_zclCheckInStart();
+@@ -447,6 +470,7 @@ void zb_bdbCommissioningCb(u8 status, void *arg){
+ 		case BDB_COMMISSION_STA_NO_SCAN_RESPONSE:
+ 		case BDB_COMMISSION_STA_PARENT_LOST:
+ 			sws_puts("BDB: no scan response or parent lost\n");
++			tpc_boost_max();   // jump to max TX to re-establish the link
+ #if	USE_BLE
+ 			g_dualModeInfo.bleStart = 1;
+ #endif
+@@ -594,7 +618,7 @@ void sensorDevice_nwkStatusIndHandler(zdo_nwk_status_ind_t *pNwkStatusInd)
+             sws_printf("curFC = %d, rcvFC = %d, failCnt = %d\n", nbe->incomingFrameCnt, nbe->receivedFrameCnt, nbe->frameCounterFailCnt);
+         }
+     } else if (pNwkStatusInd->status == NWK_COMMAND_STATUS_BAD_KEY_SEQUENCE_NUMBER) {
+-        rj_secMode = REJOIN_INSECURITY;
++        rj_tcRejoin = 1;
+         app_rejoinSchedule(1000);
+     }
+ }
+diff --git a/src/zcl_appCb.c b/src/zcl_appCb.c
+index a15e84f..fd154ed 100644
+--- a/src/zcl_appCb.c
++++ b/src/zcl_appCb.c
+@@ -5,6 +5,8 @@
+ #include "zcl_include.h"
+ #include "zcl_thermostat_ui_cfg.h"
+ #include "app_main.h"
++#include "fortify_link.h"
++#include "zs304z_probe.h"
+ #include "app_ui.h"
+ #include "reporting.h"
+ #ifdef ZCL_ON_OFF
+@@ -213,7 +215,28 @@ void sensorDevice_zclWriteReqCmd(u16 clusterId, zclWriteCmd_t *pWriteReqCmd)
+ #endif
+ #ifdef ZCL_THERMOSTAT_UI_CFG
+ 	if(clusterId == ZCL_CLUSTER_HAVC_USER_INTERFACE_CONFIG) {
+-		zcl_thermostatConfig_save(0);
++		bool cfg_changed = false;
++		for(int i = 0; i < numAttr; i++) {
++			bool save = true;
++#if USE_PROBE_CAL
++			if(attr[i].attrID == DEBUG_MODE_ATTRID) {
++				debug_mode_update();	// RAM only: no NV save
++				save = false;
++			} else {
++				probe_cfg_written(attr[i].attrID);
++			}
++#endif
++#if USE_TPC
++			if(attr[i].attrID == REHOME_ATTRID)
++				rehome_cmd_written();
++#endif
++			if(save)
++				cfg_changed = true;
++		}
++		if(cfg_changed) {
++			zcl_thermostatConfig_save(0);
++			tpc_apply();   // re-evaluate TX power if txpwr_* changed
++		}
+ 	} else
+ #endif // ZCL_THERMOSTAT_UI_CFG
+ #ifdef ZCL_DIHUMIDIFICATION_CONTROL
+@@ -770,7 +793,8 @@ status_t test_set_measure_longpoll_interval(u32 measureInterval) {
+ 	g_zcl_illuminanceAttrs.cfg.measureInterval = (u8)(measureInterval);
+ #endif
+ 	sws_printf("Set measureInterval: %d sec\n", measureInterval);
+-	g_zcl_pollCtrlAttrs.longPollInterval = measureInterval << 2; // in 1/4 sec
++	// long poll follows the measurement interval, but never beyond the parent's ~7.68 s hold time
++	g_zcl_pollCtrlAttrs.longPollInterval = (measureInterval < LONG_POLL_MAX_SEC ? measureInterval : LONG_POLL_MAX_SEC) << 2; // in 1/4 sec
+ 	app_pollRateApply();
+ #if ZCL_THERMOSTAT_UI_CFG
+ 	g_zcl_thermostatUICfgAttrs.measureInterval = (u8)measureInterval;
+@@ -782,8 +806,15 @@ status_t test_set_measure_longpoll_interval(u32 measureInterval) {
+ 	return ret;
+ }
+ 
++/* Poll Control "set long poll interval" (e.g. sent by ZHA on check-in) only
++ * changes polling; it must not overwrite the measurement interval. */
+ static status_t sensorDevice_zclPollCtrlSetLongPollIntervalCmdHandler(zcl_setLongPollInterval_t *pCmd) {
+-	return test_set_measure_longpoll_interval(pCmd->newLongPollInterval >> 2);
++	u32 qs = pCmd->newLongPollInterval;
++	if(qs < g_zcl_pollCtrlAttrs.longPollIntervalMin || qs > (LONG_POLL_MAX_SEC << 2))
++		return ZCL_STA_INVALID_VALUE;
++	g_zcl_pollCtrlAttrs.longPollInterval = qs;
++	zb_setPollRate(qs * POLL_RATE_QUARTERSECONDS);
++	return ZCL_STA_SUCCESS;
+ }
+ 
+ static status_t sensorDevice_zclPollCtrlSetShortPollIntervalCmdHandler(zcl_setShortPollInterval_t *pCmd)
