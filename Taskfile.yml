@@ -1,0 +1,73 @@
+version: '3'
+
+vars:
+  VENV: venv
+  PYTHON: '{{.VENV}}/bin/python'
+  BDT_PATH: ./../telink-burn-tool
+  BDT: '{{.BDT_PATH}}/bdt'
+
+tasks:
+  setup:
+    desc: Create the venv, install test deps and fetch the firmware submodule
+    cmds:
+      - python3 -m venv {{.VENV}}
+      - '{{.PYTHON}} -m pip install -r requirements-test.txt'
+      - '{{.PYTHON}} -m pip install pyserial'
+      - git submodule update --init
+
+  build:
+    desc: Build the release image [BOARD]
+    vars:
+      BOARD: '{{.BOARD | default "zs304z"}}'
+    cmds:
+      - '{{.PYTHON}} tools/build.py --board {{.BOARD}} {{.CLI_ARGS}}'
+
+  build:hw-test:
+    desc: Build the bench test image (no Zigbee) 
+    vars:
+      BOARD: '{{.BOARD | default "zs304z"}}'
+    cmds:
+      - task: build
+        vars:
+          BOARD: '{{.BOARD}}'
+          CLI_ARGS: '--hw-test {{.CLI_ARGS}}'
+
+  check:
+    desc: Compile-check all boards
+    cmds:
+      - for: [zs304z, zg303z]
+        task: build
+        vars:
+          BOARD: '{{.ITEM}}'
+          CLI_ARGS: '--compile-check {{.CLI_ARGS}}'
+
+  flash:bdt:
+    desc: Flash to board using Telink's BDT tool
+    aliases: [flash]
+    vars:
+      BOARD: '{{.BOARD | default "zs304z"}}'
+      CHIP: '{{.CHIP | default "b85"}}' # b85 = Telink 8251
+    cmds:
+      - '{{.BDT}} {{.CHIP}} ac'
+      - '{{.BDT}} {{.CHIP}} ulf'
+      - '{{.BDT}} {{.CHIP}} wf 0x00 -i build/{{.BOARD}}/release/{{upper .BOARD}}.bin'
+    preconditions:
+      - sh: test -x {{.BDT}}
+        msg: '{{.BDT}} is not available, set the binary path with "task flash BDT=..."'
+
+  test:
+    desc: Run the quirk unit tests
+    cmds:
+      - '{{.PYTHON}} -m unittest discover -s tests -v'
+    preconditions:
+      - sh: test -x {{.PYTHON}}
+        msg: Run `task setup` first
+
+  ota-deploy:
+    desc: Copy the OTA image and index to Home-Assistant [HOST=required] [BOARD]
+    requires:
+      vars: [HOST]
+    vars:
+      BOARD: '{{.BOARD | default "zs304z"}}'
+    cmds:
+      - scp -r build/{{.BOARD}}/release/ota/* {{.HOST}}:~/config/zigpy_ota/
