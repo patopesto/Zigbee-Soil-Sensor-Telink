@@ -34,14 +34,16 @@ The stock image is a plain Telink Zigbee SDK build (`KNLT` header, 0x24614 bytes
 | Probe/light power | PD3, active high | Driven high before each measurement, low after |
 | Probe excitation | PC4, `AS_PWM2` | PWM2 cycle reg 0x79c = 480 ticks / 240 duty → 100 kHz, 50 % at 48 MHz |
 | Probe sense | PB4, ADC (B4P = 5) | Read after 300 ms settle → printed as `soil_moisture` |
-| Light sensor | PB5, ADC (B5P = 6) | Printed as `illumiance` |
+| Light sensor | PB5, ADC (B5P = 6) | Printed as `illumiance`; optional part |
 | Battery | PC5, ADC VBAT mode | Same pin the existing port uses |
 | Temp/RH | SHTC3 at 0x70, SDA PC0 / SCL PC1 | Bit-banged I²C; commands 0x3517 wake, 0x6458 measure, 0xB098 sleep |
 | Debug log | PC2 software UART TX ≈1 Mbaud; HW UART PB1 TX / PB7 RX | `printf` path; likely the two unlabelled header pads (unverified) |
 
 Stock moisture conversion: both end points scale with battery voltage V (mV): `vmin = 900·V/995 − 248`, `vmax = 800·V/995 − 347`; result is clamped to 0–100 %. Raw readings should therefore be reported alongside battery voltage.
 
-Open items before setting `verified`: the port does not yet drive PD3 during acquisition; confirm the two unlabelled pads; check the PWM/ADC timing (stock: 100 kHz, 300 ms settle) against the inherited Fortify acquisition.
+Stock illuminance conversion (`0xe6fc`): with the light voltage in mV, `lux = (mv − 19) · 10000 / 1700` for `19..1719 mV`, `mv ≤ 18` gives 0, `1720..2999 mV` gives 10000, and `mv > 2999` keeps the previous value. The update path then adds the stored "illumiance calibration" offset and clamps the result to `0..10000` before sending Tuya DP 102. The 10000 is a firmware clamp, not a Zigbee/Tuya limit: it corresponds to 1.719 V, so a linear sensor that reaches the 3.0 V rail would be reported as 10000 instead of about 17,500 lx. The custom firmware uses the same zero/span defaults without the clamp.
+
+Open items before setting `verified`: confirm the two unlabelled pads; check the PWM/ADC timing (stock: 100 kHz, 300 ms settle) against the inherited Fortify acquisition.
 
 ## Bench test results (2026-11-24, `--hw-test` image)
 
@@ -53,4 +55,4 @@ Flashed over SWire (write 272 s, read-back verified), powered from the adapter's
 | Button PB6 | ✅ reads 1 idle (active low) |
 | Supply via PC5 | ✅ ≈3230 mV on the 3.3 V adapter |
 | Probe PB4 with PD3 + PWM2 on PC4 | ✅ ≈2725 mV in air (stock dry point ≈2674 mV), reacts to touch |
-| Light sensor PB5 | ❌ always 0 mV — also 0 with the stock firmware, so the sensor is most likely not fitted on this board |
+| Light sensor PB5 | ❌ always 0 mV on this bench unit — also 0 with the stock firmware. The light sensor is an optional part and is not fitted here; units with it fitted read a voltage. |

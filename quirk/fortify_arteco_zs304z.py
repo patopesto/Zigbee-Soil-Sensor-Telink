@@ -10,8 +10,11 @@ Exposes:
     device. Temperature/humidity/battery keep the reporting interval.
   - Two-point calibration (0x012D-0x012F) with battery compensation of both
     points (0x0131-0x0134; stock slopes 905/804 per mille).
+  - Illuminance on the standard measurement cluster (0x0400, endpoint 1),
+    raw light voltage (0xF002, endpoint 2) and light zero/span calibration
+    (0x013A-0x013D).
 
-Requires the custom firmware built with the raw_adc/adc_diode attributes.
+Requires the custom firmware built with the raw_adc/adc_diode/light_raw_mv attributes.
 Based on https://github.com/pvvx/ZigbeeTLc (zhaquirks/custom/zigbeetlc.py).
 """
 
@@ -132,6 +135,20 @@ class CustomUserInterfaceCluster(CustomCluster, UserInterface):
         probe_comp_slope_wet = ZCLAttributeDef(
             id=0x0134, type=t.uint16_t, access="rw", is_manufacturer_specific=False
         )
+        # Light sensor calibration: lux = (raw_mv - zero_mv) * span_lux / span_mv
+        light_zero_mv = ZCLAttributeDef(
+            id=0x013A, type=t.uint16_t, access="rw", is_manufacturer_specific=False
+        )
+        light_span_mv = ZCLAttributeDef(
+            id=0x013B, type=t.uint16_t, access="rw", is_manufacturer_specific=False
+        )
+        light_span_lux = ZCLAttributeDef(
+            id=0x013C, type=t.uint16_t, access="rw", is_manufacturer_specific=False
+        )
+        # Command: write 1 / 2 to capture the current reading as zero / span
+        light_cal_capture = ZCLAttributeDef(
+            id=0x013D, type=t.uint8_t, access="rwp", is_manufacturer_specific=False
+        )
 
 
 class SoilRawCluster(CustomCluster, RelativeHumidity):
@@ -140,6 +157,7 @@ class SoilRawCluster(CustomCluster, RelativeHumidity):
     class AttributeDefs(RelativeHumidity.AttributeDefs):
         raw_adc = ZCLAttributeDef(id=0xF000, type=t.uint16_t, access="rp")
         adc_diode = ZCLAttributeDef(id=0xF001, type=t.uint16_t, access="rp")
+        light_raw_mv = ZCLAttributeDef(id=0xF002, type=t.uint16_t, access="rp")
         # Probe sweep results: raw ADC at each settle time (0 = not measured yet)
         sweep_1ms = ZCLAttributeDef(id=0xF010, type=t.uint16_t, access="rp")
         sweep_5ms = ZCLAttributeDef(id=0xF011, type=t.uint16_t, access="rp")
@@ -349,7 +367,7 @@ builder = (
         off_value=0,
         unique_id_suffix="cal_dry_now",
         translation_key="probe_cal_dry_now",
-        fallback_name="Calibrate dry",
+        fallback_name="Calibrate soil dry",
     )
     .switch(
         CustomUserInterfaceCluster.AttributeDefs.probe_cal_capture.name,
@@ -358,7 +376,7 @@ builder = (
         off_value=0,
         unique_id_suffix="cal_wet_now",
         translation_key="probe_cal_wet_now",
-        fallback_name="Calibrate wet",
+        fallback_name="Calibrate soil wet",
     )
     # Only ZHA's default "Humidity" sensor on the soil endpoint (replaced by "Soil
     # moisture" below). The filter also applies to quirk-defined entities (generic
@@ -394,6 +412,16 @@ builder = (
         state_class=SensorStateClass.MEASUREMENT,
         translation_key="soil_adc_reference",
         fallback_name="Soil ADC reference",
+    )
+    .sensor(
+        SoilRawCluster.AttributeDefs.light_raw_mv.name,
+        SoilRawCluster.cluster_id,
+        endpoint_id=2,
+        state_class=SensorStateClass.MEASUREMENT,
+        unit="mV",
+        entity_type=EntityType.DIAGNOSTIC,
+        translation_key="light_raw_mv",
+        fallback_name="Light raw voltage",
     )
     .number(
         CustomUserInterfaceCluster.AttributeDefs.probe_cal_dry_voltage.name,
@@ -438,6 +466,57 @@ builder = (
         translation_key="probe_comp_slope_wet",
         fallback_name="Battery compensation slope wet",
         mode="box",
+    )
+    .number(
+        CustomUserInterfaceCluster.AttributeDefs.light_zero_mv.name,
+        CustomUserInterfaceCluster.cluster_id,
+        min_value=0,
+        max_value=3000,
+        step=1,
+        unit="mV",
+        translation_key="light_zero_mv",
+        fallback_name="Light zero voltage",
+        mode="box",
+    )
+    .number(
+        CustomUserInterfaceCluster.AttributeDefs.light_span_mv.name,
+        CustomUserInterfaceCluster.cluster_id,
+        min_value=10,
+        max_value=3000,
+        step=1,
+        unit="mV",
+        translation_key="light_span_mv",
+        fallback_name="Light span voltage",
+        mode="box",
+    )
+    .number(
+        CustomUserInterfaceCluster.AttributeDefs.light_span_lux.name,
+        CustomUserInterfaceCluster.cluster_id,
+        min_value=1,
+        max_value=65535,
+        step=1,
+        unit="lx",
+        translation_key="light_span_lux",
+        fallback_name="Light span lux",
+        mode="box",
+    )
+    .switch(
+        CustomUserInterfaceCluster.AttributeDefs.light_cal_capture.name,
+        CustomUserInterfaceCluster.cluster_id,
+        on_value=1,
+        off_value=0,
+        unique_id_suffix="light_cal_zero_now",
+        translation_key="light_cal_zero_now",
+        fallback_name="Calibrate light zero",
+    )
+    .switch(
+        CustomUserInterfaceCluster.AttributeDefs.light_cal_capture.name,
+        CustomUserInterfaceCluster.cluster_id,
+        on_value=2,
+        off_value=0,
+        unique_id_suffix="light_cal_span_now",
+        translation_key="light_cal_span_now",
+        fallback_name="Calibrate light span",
     )
     .switch(
         CustomUserInterfaceCluster.AttributeDefs.probe_sweep.name,

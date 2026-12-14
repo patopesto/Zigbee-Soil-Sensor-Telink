@@ -17,7 +17,7 @@ class QuirkContractTest(unittest.IsolatedAsyncioTestCase):
     def device(self, manufacturer, model):
         device = zigpy.device.Device(MagicMock(), t.EUI64.convert('a4:c1:38:dd:63:10:f5:6b'), t.NWK(0x1234))
         device.manufacturer, device.model = manufacturer, model
-        for ep_id, clusters in [(1, [0, 1, 3, 0x402, 0x405]), (2, [0x405])]:
+        for ep_id, clusters in [(1, [0, 1, 3, 0x400, 0x402, 0x405]), (2, [0x405])]:
             ep = device.add_endpoint(ep_id)
             ep.profile_id, ep.device_type = 260, 0x0302
             for cluster in clusters:
@@ -109,6 +109,27 @@ class QuirkContractTest(unittest.IsolatedAsyncioTestCase):
             self.assertIn(name, numbers)
         self.assertEqual((numbers['probe_comp_slope_dry'].min, numbers['probe_comp_slope_dry'].max), (0, 2000))
         self.assertEqual(numbers['probe_cal_wet_voltage'].max, 4000)
+
+    async def test_light_entities(self):
+        device = DEVICE_REGISTRY.resolve(self.device('Fortify', 'ZS-304Z-Raw'))
+        self.assertIn(0x0400, device.endpoints[1].in_clusters)
+        ui = device.endpoints[1].thermostat_ui
+        expected = {'light_zero_mv': 0x013A, 'light_span_mv': 0x013B,
+                    'light_span_lux': 0x013C, 'light_cal_capture': 0x013D}
+        for name, attr_id in expected.items():
+            self.assertEqual(ui.attributes_by_name[name].id, attr_id)
+        soil = device.endpoints[2].humidity
+        self.assertEqual(soil.attributes_by_name['light_raw_mv'].id, 0xF002)
+        entry = DEVICE_REGISTRY.match_entry(device).zha_device_factory.quirk_definition
+        numbers = {m.attribute_name: m for m in entry.entity_metadata if type(m).__name__ == 'NumberMetadata'}
+        self.assertEqual((numbers['light_zero_mv'].min, numbers['light_zero_mv'].max), (0, 3000))
+        self.assertEqual((numbers['light_span_mv'].min, numbers['light_span_mv'].max), (10, 3000))
+        self.assertEqual((numbers['light_span_lux'].min, numbers['light_span_lux'].max), (1, 65535))
+        switches = sorted((m.on_value, m.off_value) for m in entry.entity_metadata
+                          if m.attribute_name == 'light_cal_capture' and type(m).__name__ == 'SwitchMetadata')
+        self.assertEqual(switches, [(1, 0), (2, 0)])
+        raw = next(m for m in entry.entity_metadata if m.attribute_name == 'light_raw_mv')
+        self.assertEqual((raw.endpoint_id, raw.entity_type.value), (2, 'diagnostic'))
 
     async def test_does_not_match_stock_or_original_fortify(self):
         for manufacturer, model in [('Arteco', 'ZS-304Z'), ('AOYAN  ', 'AY-303Z'), ('Fortify', 'Soil-Moisture')]:

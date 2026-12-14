@@ -123,8 +123,16 @@ All on cluster 0x0204 (endpoint 1) and saved on the device unless noted. The dev
 | `0x0133` / `0x0134` u16 | **Battery compensation slope dry / wet** (‰) | 905 / 804 | Each point moves by slope/1000 probe-mV per battery mV: `point(V) = point_cal + slope·(V − V_cal)`. 0 = off. |
 | `0x0137` u8 | **Find better parent** | off | Switch on: the device rejoins through the best parent in range and switches back off. |
 | `0x0138` u8 | **Reset probe settings to default** | off | Probe interval, settle time, samples, threshold, heartbeat, excitation and compensation slopes back to the defaults (calibration kept). |
+| `0x013A` u16 | **Light zero voltage** (mV) | 19 mV | ADC voltage at 0 lx. |
+| `0x013B` u16 | **Light span voltage** (10–3000 mV) | 1700 mV | Voltage above zero at the span point. |
+| `0x013C` u16 | **Light span lux** (lx) | 10000 lx | Lux at the span point. |
+| `0x013D` u8 | **Calibrate light zero** / **Calibrate light span** | off | Switch on: at its next poll the device measures the light voltage and stores it as zero, or as span using the current **Light span lux**. Switches back off. |
 
-Raw values are on endpoint 2: **Soil raw ADC** (`0xF000`) and **Soil ADC reference** (`0xF001`, the same node read with the excitation held high; not a supply reference on this board).
+Raw values are on endpoint 2: **Soil raw ADC** (`0xF000`), **Soil ADC reference** (`0xF001`, the same node read with the excitation held high; not a supply reference on this board), and **Light raw voltage** (`0xF002`, mV).
+
+**Illuminance:** the standard measurement cluster (`0x0400`, endpoint 1) is exposed, so ZHA creates the **Illuminance** entity with unit lx. The value is `lux = (raw_mv − zero_mv) · span_lux / span_mv`, with no 10000 lx ceiling. After an OTA update from a firmware without the cluster, re-interview the device in ZHA if the entity does not appear.
+
+**Light calibration:** cover the sensor and press **Calibrate light zero**. Then place it under a known light, set **Light span lux** to the reference value, and press **Calibrate light span**. The defaults reproduce the stock mapping (19 mV zero, 1700 mV per 10000 lx) but continue above 10000 lx. A span below 10 mV is rejected or reset to the default because ADC noise would dominate it. Normal light sampling follows the probe interval (default 10 min); debug mode samples every 500 ms, or longer if the probe settle time is increased. The light sensor needs 300 ms of front-end power, so a shorter probe settle is extended for the light read. The **Light raw voltage** entity lets you build a custom curve in HA if the sensor is not linear.
 
 **Calibration:** for the full range, calibrate dry in air and wet in water (or soil saturated after watering). A wet point in merely moist soil gives a narrow range: readings above it clamp to 100 %, and the noise becomes a larger share of the scale.
 

@@ -12,6 +12,9 @@
 #include "app_main.h"
 #include "fortify_link.h"
 #include "zs304z_probe.h"
+#if USE_LIGHT_SENSOR
+#include "zs304z_light.h"
+#endif
 
 #if USE_PROBE_CAL
 #if (DEV_SERVICES & SERVICE_PLM)
@@ -168,6 +171,7 @@ void probe_cfg_written(u16 attrID) {
 
 u8 g_debug_on = 0;			// attribute 0x0125
 static u16 debug_secs_left;
+static u16 debug_period_ms;
 static ev_timer_event_t *debugTimerEvt = NULL;
 static u8 debug_ticks;
 
@@ -185,7 +189,14 @@ static int debug_timer_cb(void *arg) {
 	read_rh_sensor_now();	// PD3 + PWM + settle + ADC -> raw_adc / adc_diode
 	app_report_to_coordinator(SENSOR_DEVICE_ENDPOINT2, ZCL_CLUSTER_MS_RELATIVE_HUMIDITY, 0xF000);
 	app_report_to_coordinator(SENSOR_DEVICE_ENDPOINT2, ZCL_CLUSTER_MS_RELATIVE_HUMIDITY, 0xF001);
-	if(++debug_ticks >= 1000 / DEBUG_MODE_PERIOD_MS) {
+#if USE_LIGHT_SENSOR
+	app_report_to_coordinator(SENSOR_DEVICE_ENDPOINT2, ZCL_CLUSTER_MS_RELATIVE_HUMIDITY, LIGHT_RAW_ATTRID);
+	app_report_to_coordinator(SENSOR_DEVICE_ENDPOINT, ZCL_CLUSTER_MS_ILLUMINANCE_MEASUREMENT, ZCL_ATTRID_MEASURED_VALUE);
+#endif
+	u32 ticks_per_sec = debug_period_ms ? 1000 / debug_period_ms : 1;
+	if(ticks_per_sec < 1)
+		ticks_per_sec = 1;
+	if(++debug_ticks >= ticks_per_sec) {
 		debug_ticks = 0;
 		debug_secs_left--;
 	}
@@ -200,10 +211,20 @@ void debug_mode_update(void) {
 	g_debug_on = 1;
 	debug_secs_left = DEBUG_MODE_SEC;
 	if(!debugTimerEvt) {
+		u32 settle = g_zcl_thermostatUICfgAttrs.probe_settle_ms;
+		if(settle < 1 || settle > PROBE_SETTLE_MAX_MS)
+			settle = PROBE_SETTLE_DEF_MS;
+#if USE_LIGHT_SENSOR
+		if(settle < LIGHT_SETTLE_US / 1000)
+			settle = LIGHT_SETTLE_US / 1000;
+#endif
+		debug_period_ms = DEBUG_MODE_PERIOD_MS;
+		if(debug_period_ms < settle + 100)
+			debug_period_ms = (u16)(settle + 100);
 		debug_ticks = 0;
 		zb_setPollRate(1000);	// poll the parent every second so "off" arrives quickly
-		debugTimerEvt = TL_ZB_TIMER_SCHEDULE(debug_timer_cb, NULL, DEBUG_MODE_PERIOD_MS);
-		sws_printf("debug mode on: %d s\n", debug_secs_left);
+		debugTimerEvt = TL_ZB_TIMER_SCHEDULE(debug_timer_cb, NULL, debug_period_ms);
+		sws_printf("debug mode on: %d s, %d ms\n", debug_secs_left, debug_period_ms);
 	}
 }
 #endif

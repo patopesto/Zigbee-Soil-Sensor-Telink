@@ -9,6 +9,7 @@ Zigbee firmware for the [Arteco ZS-304Z soil moisture sensor](https://s.click.al
 The stock firmware turns the probe reading into a percentage clamped to 0–100 % with its own fixed curve, so information is lost and two sensors in the same soil can disagree strongly. This firmware reports the **raw probe value** and lets you decide:
 
 - your own **dry/wet calibration** (one switch each in Home Assistant), with battery-voltage compensation
+- **illuminance** from the optional light sensor (standard Zigbee cluster) with zero/span calibration and raw mV
 - a configurable **probe interval**, settle time and excitation; temperature and humidity keep their own interval
 - **debug mode** (probe values every 500 ms) and a **probe sweep** to check settling
 - **OTA updates** from Home Assistant after the first flash

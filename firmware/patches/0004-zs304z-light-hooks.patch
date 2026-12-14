@@ -1,0 +1,259 @@
+diff --git a/make_z/src.mk b/make_z/src.mk
+index ce1f494..72cf8a4 100644
+--- a/make_z/src.mk
++++ b/make_z/src.mk
+@@ -65,4 +65,5 @@ $(OUT_PATH)$(SRC_DIR)/%.o: $(PROJECT_PATH)$(SRC_DIR)/%.S
+ 	@$(TC32_PATH)tc32-elf-gcc $(GCC_FLAGS) $(ASM_FLAGS) $(INCLUDE_PATHS) -c -o"$@" "$<"
+ OBJS += $(OUT_PATH)$(SRC_DIR)/fortify_link.o
+ OBJS += $(OUT_PATH)$(SRC_DIR)/zs304z_probe.o
++OBJS += $(OUT_PATH)$(SRC_DIR)/zs304z_light.o
+ OBJS += $(OUT_PATH)$(SRC_DIR)/hw_test.o
+diff --git a/src/app_EpCfg.c b/src/app_EpCfg.c
+index 4efb5f9..5490d27 100644
+--- a/src/app_EpCfg.c
++++ b/src/app_EpCfg.c
+@@ -11,6 +11,9 @@
+ #include "app_main.h"
+ #include "fortify_link.h"
+ #include "zs304z_probe.h"
++#if USE_LIGHT_SENSOR
++#include "zs304z_light.h"
++#endif
+ #include "lcd.h"
+ #if USE_BLE
+ #include "zigbee_ble_switch.h"
+@@ -23,6 +26,8 @@
+ #endif
+ #if USE_SENSOR_LX
+ #include "zcl_illuminance_level_sensing.h"
++#endif
++#if USE_SENSOR_LX || defined(ZCL_ILLUMINANCE_MEASUREMENT)
+ #include "sensor_lx.h"
+ #endif
+ #if USE_SENSOR_XBR818
+@@ -435,6 +440,9 @@ const zclAttrInfo_t relative_humdity_attrTbl2[] =
+ 	{ 0xF000,	ZCL_DATA_TYPE_UINT16,	ACCESS_CONTROL_READ | ACCESS_CONTROL_REPORTABLE, (u8*)&g_zcl_MoistureAttrs.raw_adc },
+ 	{ 0xF001,	ZCL_DATA_TYPE_UINT16,	ACCESS_CONTROL_READ | ACCESS_CONTROL_REPORTABLE, (u8*)&g_zcl_MoistureAttrs.adc_diode },
+ #endif
++#if USE_LIGHT_SENSOR
++	{ LIGHT_RAW_ATTRID, ZCL_DATA_TYPE_UINT16, ACCESS_CONTROL_READ | ACCESS_CONTROL_REPORTABLE, (u8*)&g_light_raw_mv },
++#endif
+ #if USE_PROBE_CAL
+ 	/* Probe sweep results: raw ADC (x4) at 1, 5, 20, 50, 100, 300, 1000 ms settle */
+ 	{ PROBE_SWEEP_RESULT_ATTRID + 0, ZCL_DATA_TYPE_UINT16, ACCESS_CONTROL_READ | ACCESS_CONTROL_REPORTABLE, (u8*)&g_probe_sweep[0] },
+@@ -545,6 +553,12 @@ const zclAttrInfo_t thermostat_ui_cfg_attrTbl[] =
+ 	{ PROBE_COMP_SLOPE_DRY_ATTRID, ZCL_DATA_TYPE_UINT16, ACCESS_CONTROL_READ | ACCESS_CONTROL_WRITE, (u8*)&g_zcl_thermostatUICfgAttrs.probe_comp_slope_dry },
+ 	{ PROBE_COMP_SLOPE_WET_ATTRID, ZCL_DATA_TYPE_UINT16, ACCESS_CONTROL_READ | ACCESS_CONTROL_WRITE, (u8*)&g_zcl_thermostatUICfgAttrs.probe_comp_slope_wet },
+ #endif
++#if USE_LIGHT_SENSOR
++	{ LIGHT_ZERO_MV_ATTRID, ZCL_DATA_TYPE_UINT16, ACCESS_CONTROL_READ | ACCESS_CONTROL_WRITE, (u8*)&g_light_cfg.zero_mv },
++	{ LIGHT_SPAN_MV_ATTRID, ZCL_DATA_TYPE_UINT16, ACCESS_CONTROL_READ | ACCESS_CONTROL_WRITE, (u8*)&g_light_cfg.span_mv },
++	{ LIGHT_SPAN_LUX_ATTRID, ZCL_DATA_TYPE_UINT16, ACCESS_CONTROL_READ | ACCESS_CONTROL_WRITE, (u8*)&g_light_cfg.span_lux },
++	{ LIGHT_CAL_CAPTURE_ATTRID, ZCL_DATA_TYPE_UINT8, ACCESS_CONTROL_READ | ACCESS_CONTROL_WRITE | ACCESS_CONTROL_REPORTABLE, (u8*)&g_light_cal_capture },
++#endif
+ 
+ #if USE_TRIGGER
+ 	{ ZCL_THERMOSTAT_UI_CFG_ATTRID_TRIGGER_TRH_T,   ZCL_DATA_TYPE_INT16,    ACCESS_CONTROL_READ | ACCESS_CONTROL_WRITE, (u8*)&trg.temp_threshold },
+diff --git a/src/app_cfg.h b/src/app_cfg.h
+index d241e9a..a1ec3c8 100644
+--- a/src/app_cfg.h
++++ b/src/app_cfg.h
+@@ -277,7 +277,8 @@ typedef enum{
+ 	NV_ITEM_APP_ILLUMI_CFG,
+ 	NV_ITEM_APP_TRIGGER_UI_CFG,
+ 	NV_ITEM_APP_ONOFF_CFG,
+-	NV_ITEM_APP_DHUM_CFG
++	NV_ITEM_APP_DHUM_CFG,
++	NV_ITEM_APP_LIGHT_CFG
+ } nv_item_app_t;
+ 
+ /**********************************************************************
+@@ -303,8 +304,13 @@ typedef enum{
+ #endif
+ #if (DEV_SERVICES & SERVICE_ILLUMI)
+ #define ZCL_ILLUMINANCE_MEASUREMENT_SUPPORT			1
++#ifndef USE_ILLUMINANCE_LEVEL_SENSING
++#define USE_ILLUMINANCE_LEVEL_SENSING				1
++#endif
++#if USE_ILLUMINANCE_LEVEL_SENSING
+ #define ZCL_ILLUMINANCE_LEVEL_SENSING_SUPPORT		1
+ #endif
++#endif
+ #if (DEV_SERVICES & SERVICE_PIR)
+ #define ZCL_OCCUPANCY_SENSING_SUPPORT				1
+ #endif
+diff --git a/src/app_main.c b/src/app_main.c
+index b95a04f..9719473 100644
+--- a/src/app_main.c
++++ b/src/app_main.c
+@@ -28,6 +28,9 @@
+ #include "ext_ota.h"
+ #include "fortify_link.h"
+ #include "zs304z_probe.h"
++#if USE_LIGHT_SENSOR
++#include "zs304z_light.h"
++#endif
+ #include "zcl_thermostat_ui_cfg.h"
+ #if USE_BLE
+ #include "ble_cfg.h"
+@@ -540,6 +543,9 @@ void user_app_init(void)
+ #if 1 // (ZCL_THERMOSTAT_UI_CFG_SUPPORT || USE_CHG_NAME)
+ 	init_nv_app();
+ #endif
++#if USE_LIGHT_SENSOR
++	light_sensor_init();
++#endif
+ 
+ 	//TODO: set bool AUTO_QUICK_DATA_POLL_ENABLE = FALSE ? -> zb_config.c
+ #if QUICK_POLL_DISABLE
+diff --git a/src/fortify_link.c b/src/fortify_link.c
+index 0568c2a..63ed101 100644
+--- a/src/fortify_link.c
++++ b/src/fortify_link.c
+@@ -11,6 +11,9 @@
+ #include "app_main.h"
+ #include "fortify_link.h"
+ #include "zs304z_probe.h"
++#if USE_LIGHT_SENSOR
++#include "zs304z_light.h"
++#endif
+ 
+ /**********************************************************************
+  * Adaptive TX power control (TPC) — boost-on-failure, then force-rejoin-when-stuck
+@@ -420,4 +423,16 @@ void fortify_default_reporting(void) {
+ 		(u8 *)&reportableChange
+ 	);
+ #endif
++#if USE_LIGHT_SENSOR
++	u16 light_change = 20;	// mV
++	bdb_defaultReportingCfg(
++		SENSOR_DEVICE_ENDPOINT2,
++		HA_PROFILE_ID,
++		ZCL_CLUSTER_MS_RELATIVE_HUMIDITY,
++		LIGHT_RAW_ATTRID,
++		REPORTABLE_SENSOR_TIMER_MIN_SEC,
++		600, // 10-min heartbeat
++		(u8 *)&light_change
++	);
++#endif
+ }
+diff --git a/src/sensor_rh.c b/src/sensor_rh.c
+index b98d9b3..a9d9e1a 100644
+--- a/src/sensor_rh.c
++++ b/src/sensor_rh.c
+@@ -11,6 +11,9 @@
+ #include "sensor_rh.h"
+ #include "app_main.h"
+ #include "zs304z_probe.h"
++#if USE_LIGHT_SENSOR
++#include "zs304z_light.h"
++#endif
+ 
+ #define DEF_ADC_DIODE	8810 // ADC value GPIO PWM = "1", Ubat: 2995 mV
+ #define DEF_ADC_RH_Z	820  // ADC value at 100%
+@@ -127,7 +130,10 @@ static void	discharge_c_rh(void) {
+ }
+ 
+ 
+-static u32 get_rh(void) {
++static u32 get_rh(u8 with_light) {
++#if !USE_LIGHT_SENSOR
++	(void)with_light;
++#endif
+ 
+ #if USE_PROBE_PWR
+ 	gpio_write(GPIO_PROBE_PWR, PROBE_PWR_ON); // power the probe front-end
+@@ -167,6 +173,13 @@ static u32 get_rh(void) {
+ 	// set PWM OUT "0"
+ 	gpio_write(PWM_PIN, 0);
+ 	discharge_c_rh();
++#if USE_LIGHT_SENSOR
++	if(with_light) {
++		if(probe_settle_us < LIGHT_SETTLE_US)
++			sleep_us(LIGHT_SETTLE_US - probe_settle_us);
++		light_update_powered();	// PD3 is still on, matching the stock sequence
++	}
++#endif
+ #if USE_PROBE_PWR
+ 	gpio_write(GPIO_PROBE_PWR, !PROBE_PWR_ON); // front-end off between samples
+ #endif
+@@ -207,14 +220,14 @@ void clr_rh_summ(void) {
+ int calibrate_rh_0(void) {
+ 	// @TODO
+ 	clr_rh_summ();
+-	get_rh(); // save final RH ADC measurement
++	get_rh(0); // save final RH ADC measurement
+ 	return 1;
+ }
+ 
+ int calibrate_rh_100(void) {
+ 	// @TODO
+ 	clr_rh_summ();
+-	get_rh(); // save final RH ADC measurement
++	get_rh(0); // save final RH ADC measurement
+ 	return 1;
+ }
+ 
+@@ -252,7 +265,7 @@ static void probe_cfg_load(void) {
+ u16 probe_measure_raw(u32 settle_ms) {
+ 	probe_cfg_load();
+ 	probe_settle_us = settle_ms * 1000;
+-	get_rh();
++	get_rh(0);
+ 	return sensor_rh.adc_rh;
+ }
+ 
+@@ -267,7 +280,11 @@ int	read_rh_sensor_now(void) {
+ #else
+ int	read_rh_sensor(void) {
+ #endif
+-	u32 adc_uint = get_rh();
++#if USE_PROBE_CAL
++	u32 adc_uint = get_rh(1);
++#else
++	u32 adc_uint = get_rh(0);
++#endif
+ #ifdef USE_AVERAGE_RH_SHL
+ 	// Calculate the average value from (1<<USE_AVERAGE_TH_SHL) measurements
+ 	sensor_rh.summ_rh += adc_uint;
+diff --git a/src/zcl_appCb.c b/src/zcl_appCb.c
+index 7da453f..8fc155a 100644
+--- a/src/zcl_appCb.c
++++ b/src/zcl_appCb.c
+@@ -7,6 +7,9 @@
+ #include "app_main.h"
+ #include "fortify_link.h"
+ #include "zs304z_probe.h"
++#if USE_LIGHT_SENSOR
++#include "zs304z_light.h"
++#endif
+ #include "app_ui.h"
+ #include "reporting.h"
+ #ifdef ZCL_ON_OFF
+@@ -229,6 +232,13 @@ void sensorDevice_zclWriteReqCmd(u16 clusterId, zclWriteCmd_t *pWriteReqCmd)
+ #if USE_TPC
+ 			if(attr[i].attrID == REHOME_ATTRID)
+ 				rehome_cmd_written();
++#endif
++#if USE_LIGHT_SENSOR
++			if(attr[i].attrID >= LIGHT_ZERO_MV_ATTRID
++					&& attr[i].attrID <= LIGHT_CAL_CAPTURE_ATTRID) {
++				light_cfg_written(attr[i].attrID);	// saves its own NV item
++				save = false;
++			}
+ #endif
+ 			if(save)
+ 				cfg_changed = true;
+diff --git a/src/zlx2lx.c b/src/zlx2lx.c
+index 6b82127..8f46e2d 100644
+--- a/src/zlx2lx.c
++++ b/src/zlx2lx.c
+@@ -6,7 +6,7 @@
+  */
+ 
+ #include "tl_common.h"
+-#if USE_SENSOR_LX
++#if USE_SENSOR_LX || USE_LIGHT_SENSOR
+ 
+ extern u64 mul32x32_64(u32 a, u32 b); // hard function (in div_mod.S)
+ 

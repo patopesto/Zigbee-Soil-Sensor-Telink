@@ -51,6 +51,7 @@ tasks:
       - '{{.BDT}} {{.CHIP}} ac'
       - '{{.BDT}} {{.CHIP}} ulf'
       - '{{.BDT}} {{.CHIP}} wf 0x00 -i build/{{.BOARD}}/release/{{upper .BOARD}}.bin'
+      - '{{.BDT}} {{.CHIP}} rst'
     preconditions:
       - sh: test -x {{.BDT}}
         msg: '{{.BDT}} is not available, set the binary path with "task flash BDT=..."'

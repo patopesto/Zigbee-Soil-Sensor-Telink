@@ -9,7 +9,10 @@
 
 #if (BOARD == BOARD_ZS304Z)
 
-#define DEV_SERVICES (SERVICE_ZIGBEE | SERVICE_OTA | SERVICE_THS | SERVICE_PLM | SERVICE_LED)
+#define DEV_SERVICES (SERVICE_ZIGBEE | SERVICE_OTA | SERVICE_THS | SERVICE_PLM | SERVICE_ILLUMI | SERVICE_LED)
+
+/* Only the measurement cluster: level sensing would add an unused 0x0401. */
+#define USE_ILLUMINANCE_LEVEL_SENSING	0
 
 /*TLSR8251
  GPIO_PA7 - SWS
@@ -98,6 +101,19 @@
 #define PD3_INPUT_ENABLE	0
 #define PD3_DATA_OUT		0
 
+/* Light sensor, powered by the same PD3 front-end. Optional part, fitted on
+ * some units; absent units read 0 mV. */
+#define USE_LIGHT_SENSOR	1
+#define GPIO_LIGHT			GPIO_PB5
+#define CHNL_LIGHT			6 // B5P
+#define LIGHT_SETTLE_US		300000 // cold start: stock's 10 ms follows ~300 ms of PD3 power
+#define LIGHT_CHANNEL_SETTLE_US	10000 // channel switch while PD3 is already on
+#define LIGHT_ZERO_MV_DEF	19
+#define LIGHT_SPAN_MV_DEF	1700
+#define LIGHT_SPAN_LUX_DEF	10000
+#define LIGHT_MIN_SPAN_MV	10
+#define LIGHT_ADC_MAX_MV	4095
+
 /* Stock Arteco acquisition: 100 kHz, 50 % PWM (24 MHz PWM clock), 300 ms settle.
  * Probe interval and settle time are runtime config (attrs 0x0126/0x0127). */
 #ifndef PWM_CYCLE
@@ -138,8 +154,6 @@
 #if defined(ZS304Z_HW_TEST)
 /* Bench test image: no Zigbee, printf on the SWS pad (1 Mbaud). */
 #define GPIO_PRINTF_MODE 1
-#define GPIO_LIGHT GPIO_PB5
-#define CHNL_LIGHT 6
 #endif
 
 #if ZBHCI_UART
