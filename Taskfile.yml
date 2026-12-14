@@ -47,10 +47,11 @@ tasks:
     vars:
       BOARD: '{{.BOARD | default "zs304z"}}'
       CHIP: '{{.CHIP | default "b85"}}' # b85 = Telink 8251
+      IMAGE: '{{.IMAGE | default "release"}}'
     cmds:
       - '{{.BDT}} {{.CHIP}} ac'
       - '{{.BDT}} {{.CHIP}} ulf'
-      - '{{.BDT}} {{.CHIP}} wf 0x00 -i build/{{.BOARD}}/release/{{upper .BOARD}}.bin'
+      - '{{.BDT}} {{.CHIP}} wf 0x00 -i build/{{.BOARD}}/{{.IMAGE}}/{{upper .BOARD}}.bin'
       - '{{.BDT}} {{.CHIP}} rst'
     preconditions:
       - sh: test -x {{.BDT}}

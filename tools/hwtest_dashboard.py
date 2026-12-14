@@ -19,9 +19,10 @@ import serial
 
 ADC_VREF_MV = 1175  # pvvx adc_drv.c: mV = counts * 1175 / 4096 (counts = sum of 4 samples)
 SAMPLE_RE = re.compile(
-    r'#(?P<n>\d+) btn=(?P<btn>\d) probe_adc=(?P<probe>\d+) ref_adc=(?P<ref>\d+) '
-    r'light_mv=(?P<light>\d+) vbat_mv=(?P<vbat>\d+) T=(?P<t>-?\d+) RH=(?P<rh>-?\d+)')
-SETTLE_RE = re.compile(r'#(?P<n>\d+) settle(?P<points>(?: \d+:\d+:\d+)+)')
+    r'#(?P<n>\d+)\D+btn=(?P<btn>\d+)\D+probe\D*adc=(?P<probe>\d+)\D+'
+    r'ref\D*adc=(?P<ref>\d+)\D+light\D*mv=(?P<light>\d+)\D+'
+    r'vbat\D*mv=(?P<vbat>\d+)\D+T=(?P<t>-?\d+)\D+RH=(?P<rh>-?\d+)')
+SETTLE_RE = re.compile(r'#(?P<n>\d+)\D+settle(?P<points>(?:\s+\d+:\d+:\d+)+)')
 HTML = Path(__file__).with_name('hwtest_dashboard.html')
 
 history = collections.deque(maxlen=7200)   # ~2 h at 1 sample/s
@@ -29,6 +30,11 @@ sweeps = collections.deque(maxlen=600)     # settle-time sweeps, one per loop
 log = collections.deque(maxlen=200)        # firmware messages that are not samples (banner, button held)
 clients = []
 lock = threading.Lock()
+
+
+def clean_line(line):
+    """Replace serial bit errors with spaces so the separators stop mattering."""
+    return re.sub(r'[^\x20-\x7e]', ' ', line).strip()
 
 
 def stock_percent(probe_mv, vbat_mv):
@@ -43,7 +49,7 @@ def stock_percent(probe_mv, vbat_mv):
 
 
 def parse(line):
-    m = SAMPLE_RE.search(line)
+    m = SAMPLE_RE.search(clean_line(line))
     if not m:
         return None
     g = {k: int(v) for k, v in m.groupdict().items()}
@@ -60,7 +66,7 @@ def parse(line):
 
 
 def parse_sweep(line):
-    m = SETTLE_RE.search(line)
+    m = SETTLE_RE.search(clean_line(line))
     if not m:
         return None
     points = []
@@ -85,7 +91,7 @@ def reader(port):
         raw = s.readline()
         if not raw:
             continue
-        line = raw.decode(errors='replace').strip()
+        line = clean_line(raw.decode(errors='replace'))
         if not line:
             continue
         sample = parse(line)
